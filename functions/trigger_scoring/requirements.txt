@@ -1,0 +1,4 @@
+# Cloud Function (2nd gen) trigger deps. Intentionally tiny -- the function only
+# decodes a Pub/Sub message and starts a Workflows execution; no ML/spark here.
+functions-framework>=3.5
+google-cloud-workflows>=1.14
