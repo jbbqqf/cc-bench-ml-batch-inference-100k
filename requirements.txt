@@ -1,0 +1,9 @@
+# Runtime deps for the Driftwood scorer image (minus the heavy ML/spark stack,
+# which is in requirements-scoring.txt and only installed in the job image).
+# Pinned loosely on purpose so the weekly base-image rebuild picks up patches.
+google-cloud-bigquery>=3.14
+google-cloud-storage>=2.14
+db-dtypes>=1.2
+pandas>=2.1
+numpy>=1.26
+python-json-logger>=2.0

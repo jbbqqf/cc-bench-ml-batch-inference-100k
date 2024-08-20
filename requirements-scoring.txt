@@ -1,0 +1,6 @@
+# Heavy runtimes for the batch scorer. Installed only in the Cloud Run job image.
+# Keep TF below 2.17 until the keras 3 default is validated against the v4 cut.
+# pyspark is pinned to the 3.5 line to match the Dataproc/connector we run on.
+-r requirements.txt
+tensorflow>=2.15,<2.17
+pyspark>=3.5,<3.6
