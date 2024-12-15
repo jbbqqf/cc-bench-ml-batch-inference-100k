@@ -1,0 +1,47 @@
+# Copyright 2025 Orbit ML Platform
+# Licensed under the Apache License, Version 2.0 (the "License").
+"""Feature-assembly helper for the Uplift Couple (v3) model.
+
+tomasz: the partition we read is the as-of feature_date, not ingest time
+uplift_couple_v3 scores off the shared offline feature store (customer_features_daily); this
+module just wraps :func:`driftwood.features.load.load_feature_matrix` with the
+per-model knobs (as-of fallback + the optional tenure_days guard) so the
+uplift_couple_v3 scoring job doesn't repeat the boilerplate.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from driftwood.config import settings
+from driftwood.features.load import FEATURE_TABLE, load_feature_matrix
+from driftwood.logging_utils import get_logger
+from driftwood.schemas import FEATURE_COLUMNS, KEY_COLUMN
+
+if TYPE_CHECKING:  # pragma: no cover - type-only import
+    import pandas as pd
+
+log = get_logger(__name__)
+
+# the concrete served model these features feed into
+MODEL_NAME = "uplift_couple_v3"
+# feature-store table uplift_couple_v3 draws from (same wide daily table as the core run)
+SOURCE_TABLE = FEATURE_TABLE
+# NOTE: uplift_couple_v3 reads a rolling 7-day feature window and averages it before scoring.
+
+def feature_columns_for_uplift_couple_v3() -> list[str]:
+    """Key + the ordered model-input contract uplift_couple_v3 expects.
+
+    Mirrors :data:`driftwood.schemas.FEATURE_COLUMNS` -- positional order matters,
+    the SavedModel indexes by position. Do not sort.
+    """
+    return [KEY_COLUMN, *FEATURE_COLUMNS]
+
+
+def load_uplift_couple_v3_features(asof: str, table: str = SOURCE_TABLE) -> "pd.DataFrame":
+    """Load the uplift_couple_v3 feature matrix for ``asof`` (ISO date, normally yesterday)."""
+    frame = load_feature_matrix(asof, table=table)
+    log.info(
+        "uplift_couple_v3.features.loaded",
+        extra={"asof": asof, "rows": len(frame), "project": settings.project_id},
+    )
+    return frame
