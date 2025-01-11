@@ -1,0 +1,1 @@
+"""Core batch-inference logic."""
