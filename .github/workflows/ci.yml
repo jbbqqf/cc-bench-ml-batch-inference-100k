@@ -1,0 +1,46 @@
+name: ci
+
+# Lint + unit tests. The heavy scoring stack (tensorflow / pyspark) is NOT
+# installed here -- the package imports it lazily so CI stays fast and the
+# matrix runs on a vanilla runner. Only the light [dev] extra is installed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # py310 is the floor (target-version); 3.11 matches the scorer image base.
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install (light deps only)
+        run: |
+          python -m pip install -U pip
+          # no [scoring] extra -- tf/pyspark live in the job image, not CI.
+          python -m pip install -e ".[dev]"
+
+      - name: Ruff
+        run: ruff check src tests
+
+      - name: Mypy (advisory)
+        # tf/pyspark are untyped at our boundary; surface type info but don't gate.
+        run: mypy src/driftwood || true
+
+      - name: Pytest
+        run: pytest -q
