@@ -1,0 +1,55 @@
+name: deploy
+
+# Build + push the scorer image and roll the Cloud Run job. Runs on a push to
+# main (after ci passes) and deploys STAGING automatically. Prod is a manual
+# workflow_dispatch -- prod must always be opted into, never auto-deployed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: target environment
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  contents: read
+  id-token: write  # for keyless auth to GCP via workload identity federation
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    # push -> staging; manual dispatch -> whatever the operator picked.
+    env:
+      DEPLOY_ENV: ${{ github.event.inputs.environment || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: project
+        name: Resolve project
+        run: |
+          if [ "${DEPLOY_ENV}" = "prod" ]; then
+            echo "project=orbit-data-prod" >> "$GITHUB_OUTPUT"
+          else
+            echo "project=orbit-data-staging" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: auth
+        name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ steps.project.outputs.project }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure docker for Artifact Registry
+        run: gcloud auth configure-docker europe-west1-docker.pkg.dev --quiet
+
+      - name: Build, push, deploy
+        # deploy.sh tags the image with the short SHA and rolls the Cloud Run job.
+        run: scripts/deploy.sh "${DEPLOY_ENV}" "${GITHUB_SHA::12}"
