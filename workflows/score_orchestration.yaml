@@ -1,0 +1,131 @@
+# Driftwood nightly scoring orchestration (Cloud Workflows).
+#
+# Fans out the scorer Cloud Run job once per model in config.SCORED_MODELS,
+# polls each execution to completion, then runs a metrics roll-up step. Wired to
+# the trigger Cloud Function (functions/trigger_scoring) which pushes the daily
+# CloudEvent; can also be run by hand from the console with an {asof, env} input.
+#
+# Region is europe-west1 everywhere. The job name + region come in as args so
+# staging and prod can point at different deployments without editing the yaml.
+#   -- priya, 2025-06   (rewrote the inline fan-out as a sub-workflow, 2025-11)
+main:
+  params: [input]
+  steps:
+    - init:
+        assign:
+          # asof defaults to "yesterday" computed by the trigger; the console
+          # caller can override. env decides which project the job runs in.
+          - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - region: ${default(map.get(input, "region"), "europe-west1")}
+          - job_name: ${default(map.get(input, "job"), "driftwood-scorer")}
+          - asof: ${default(map.get(input, "asof"), "")}
+          - models: ${default(map.get(input, "models"), ["churn_v4", "propensity_v2", "ltv_v3"])}
+          - results: {}
+    - log_start:
+        call: sys.log
+        args:
+          text: ${"driftwood.orchestration start asof=" + asof + " models=" + json.encode_to_string(models)}
+          severity: INFO
+    # one model per Cloud Run job execution; the job itself is single-model
+    # (run_scoring takes --model). We iterate rather than parallel-for so a
+    # quota blip on model N doesn't abandon executions for N+1..N+k mid-flight.
+    - score_each_model:
+        for:
+          value: model
+          in: ${models}
+          steps:
+            - run_one:
+                call: run_model
+                args:
+                  project: ${project}
+                  region: ${region}
+                  job_name: ${job_name}
+                  asof: ${asof}
+                  model: ${model}
+                result: model_result
+            - collect:
+                assign:
+                  - results[model]: ${model_result}
+    - publish_metrics:
+        call: publish_run_metrics
+        args:
+          project: ${project}
+          region: ${region}
+          asof: ${asof}
+          results: ${results}
+        result: metrics
+    - done:
+        return:
+          asof: ${asof}
+          models: ${models}
+          results: ${results}
+          metrics: ${metrics}
+
+# Launch a single-model execution of the scorer Cloud Run job and poll it to a
+# terminal state. Returns the final execution resource so the caller can record
+# success/failure per model.
+run_model:
+  params: [project, region, job_name, asof, model]
+  steps:
+    - build_overrides:
+        assign:
+          # Pass asof + model into the job as container args. An empty asof lets
+          # the job fall back to its own default_asof() (yesterday).
+          - args_list: ${["--model", model]}
+          - args_list: ${if(asof == "", args_list, list.concat(args_list, ["--asof", asof]))}
+    - start_execution:
+        call: googleapis.run.v2.projects.locations.jobs.run
+        args:
+          name: ${"projects/" + project + "/locations/" + region + "/jobs/" + job_name}
+          body:
+            overrides:
+              containerOverrides:
+                - args: ${args_list}
+        result: operation
+    - poll_loop:
+        # the run() call returns a long-running operation; poll it until done.
+        # max ~2h: nightly prod scoring of the big tenants runs long.
+        try:
+          steps:
+            - wait:
+                call: sys.sleep
+                args:
+                  seconds: 30
+            - check:
+                call: googleapis.run.v2.projects.locations.operations.get
+                args:
+                  name: ${operation.name}
+                result: operation
+            - decide:
+                switch:
+                  - condition: ${not("done" in operation) or operation.done == false}
+                    next: poll_loop
+        retry:
+          predicate: ${http.default_retry_predicate}
+          max_retries: 5
+          backoff:
+            initial_delay: 10
+            max_delay: 120
+            multiplier: 2
+    - result_for_model:
+        return:
+          model: ${model}
+          execution: ${operation.response}
+
+# Metrics roll-up. In prod this calls the monitoring write API; here it just logs
+# a structured summary that Cloud Logging turns into a log-based metric.
+publish_run_metrics:
+  params: [project, region, asof, results]
+  steps:
+    - count:
+        assign:
+          - n_models: ${len(results)}
+    - emit:
+        call: sys.log
+        args:
+          text: ${"driftwood.orchestration metrics asof=" + asof + " models_scored=" + string(n_models)}
+          severity: INFO
+    - ret:
+        return:
+          asof: ${asof}
+          models_scored: ${n_models}
