@@ -1,0 +1,17 @@
+# keep the build context small + reproducible
+.git
+.github
+.venv
+venv
+tests
+notebooks
+**/__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+model_cache
+*.log
