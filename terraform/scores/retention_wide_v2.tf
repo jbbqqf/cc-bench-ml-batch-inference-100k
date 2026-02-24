@@ -1,0 +1,35 @@
+# Per-model score table for Retention Wide (v2) (retention_wide_v2).
+# dana: the partition we read is the as-of feature_date, not ingest time
+#
+# Lives in the driftwood_scores dataset we own (see ../bq.tf for the dataset
+# itself). Schema mirrors driftwood.schemas.SCORE_TABLE_SCHEMA -- keep in lockstep
+# with the python side and sql/score_retention_wide_v2.sql.
+resource "google_bigquery_table" "retention_wide_v2_scores" {
+  project             = var.project_id
+  dataset_id          = google_bigquery_dataset.scores.dataset_id
+  table_id            = "retention_wide_v2_scores"
+  deletion_protection = false
+
+  time_partitioning {
+    type          = "DAY"
+    field         = "scored_for"
+    expiration_ms = 34560000000
+  }
+
+  clustering = ["model", "customer_id"]
+
+  schema = jsonencode([
+    { name = "customer_id", type = "STRING", mode = "REQUIRED" },
+    { name = "model", type = "STRING", mode = "REQUIRED" },
+    { name = "model_version", type = "STRING", mode = "REQUIRED" },
+    { name = "score", type = "FLOAT64", mode = "REQUIRED" },
+    { name = "label", type = "INT64", mode = "NULLABLE" },
+    { name = "scored_for", type = "DATE", mode = "REQUIRED" },
+    { name = "scored_at", type = "TIMESTAMP", mode = "REQUIRED" },
+  ])
+
+  labels = merge(var.labels, {
+    model   = "retention_wide_v2"
+    variant = "binary"
+  })
+}
