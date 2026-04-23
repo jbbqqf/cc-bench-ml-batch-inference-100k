@@ -1,0 +1,37 @@
+"""Smoke tests for the generated Ltv Walk (v5) scoring unit.
+
+The scoring + feature modules lazy-import the heavy deps (tensorflow / pyspark /
+google-cloud), so they import fine in the bare CI image. We still importorskip
+pandas defensively; where the optional deps are present the asserts run for real.
+These stay deliberately shallow -- they assert the wiring (names, destinations),
+not column order / threshold / asof filtering, which are the core's contract.
+"""
+import pytest
+
+pytest.importorskip("pandas")
+
+from driftwood.inference.ltv_walk_v5_score import (  # noqa: E402
+    MODEL_NAME,
+    SCORE_TABLE,
+    score_ltv_walk_v5,
+)
+from driftwood.features.ltv_walk_v5_features import (  # noqa: E402
+    feature_columns_for_ltv_walk_v5,
+    load_ltv_walk_v5_features,
+)
+from driftwood.schemas import FEATURE_COLUMNS, KEY_COLUMN  # noqa: E402
+
+
+def test_ltv_walk_v5_score_pins_model_name():
+    # the per-model job must score the ltv_walk_v5 model and own a table
+    assert MODEL_NAME == "ltv_walk_v5"
+    assert SCORE_TABLE == "ltv_walk_v5_scores"
+    assert callable(score_ltv_walk_v5)
+
+
+def test_ltv_walk_v5_feature_columns_match_contract():
+    cols = feature_columns_for_ltv_walk_v5()
+    # key first, then the ordered model-input contract (positional, do not sort)
+    assert cols[0] == KEY_COLUMN
+    assert tuple(cols[1:]) == FEATURE_COLUMNS
+    assert callable(load_ltv_walk_v5_features)
